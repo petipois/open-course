@@ -188,17 +188,27 @@ const addIcon = "mdi:add";
     // Wait for the element to be upgraded, or the property would bypass its setter.
     customElements.whenDefined("mux-uploader").then(() => {
       muxUploader.endpoint = async () => {
+        videoIdInput.value = "";
         const res = await fetch("/api/mux-upload", { method: "POST" });
-        if (!res.ok) throw new Error("Could not start upload");
-        const { id, url } = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          // Shown by the "uploaderror" handler below.
+          uploadError = data.error || "Could not start the upload.";
+          throw new Error(uploadError);
+        }
+        const { id, url } = data;
         videoIdInput.value = id;
         return url;
       };
     });
 
+    // Set when the server refuses to start an upload, so the message says why.
+    let uploadError = "";
+
     // Disable "Save Lesson" until upload completes
     saveBtn.disabled = true;
     muxUploader?.addEventListener("uploadstart", () => {
+      uploadError = "";
       uploadStatus.textContent = "Uploading video...";
       saveBtn.disabled = true;
       saveBtn.textContent = "Uploading...";
@@ -210,10 +220,14 @@ const addIcon = "mdi:add";
       saveBtn.textContent = "Save Lesson";
     });
 
-    muxUploader?.addEventListener("error", () => {
-      uploadStatus.textContent = "Upload failed. Try again.";
+    // mux-uploader reports failures as "uploaderror" (it never fires "error").
+    muxUploader?.addEventListener("uploaderror", () => {
+      const reason = (uploadError || "Upload failed").replace(/[.!]?$/, ".");
+      uploadStatus.textContent = `${reason} Choose the video again to retry.`;
+      uploadError = "";
+      videoIdInput.value = ""; // never save a lesson against a failed upload
       saveBtn.disabled = true;
-      saveBtn.textContent = "Retry Upload";
+      saveBtn.textContent = "Save Lesson";
     });
 
     // Save via fetch so errors show in the form instead of as raw JSON.
