@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { requireInstructor } from "@/lib/auth";
 import { addLesson } from "@/lib/appwrite";
+import { jsonError } from "@/lib/http";
 import Mux from '@mux/mux-node';
 
 const mux = new Mux({
@@ -9,13 +10,6 @@ const mux = new Mux({
 });
 // Errors are JSON with a `code` the lessons page uses to decide what to do:
 // "processing" means Mux hasn't created the asset yet and the save can be retried.
-function jsonError(status: number, code: string, error: string) {
-    return new Response(JSON.stringify({ success: false, code, error }), {
-        status,
-        headers: { 'Content-Type': 'application/json' },
-    });
-}
-
 export const POST: APIRoute = async ({ request, url, locals }) => {
     const auth = await requireInstructor(locals);
     if (!auth.ok) return auth.response;
