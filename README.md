@@ -289,3 +289,7 @@ src/
 ## Customizing the Landing Page
 
 `src/pages/index.astro` is built from the `Hero`, `HowItWorks` and `Features` components. Edit those, or rewrite `index.astro` to fit your style.
+
+## License
+
+[MIT](LICENSE)
