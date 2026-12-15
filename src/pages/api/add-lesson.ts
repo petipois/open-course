@@ -30,35 +30,18 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
             }), { status: 400, headers: { 'Content-Type': 'application/json' } });
         }
 
-        // Handle both upload ID and asset ID
-        let asset;
-        let finalAssetId = video_asset_id;
-
-        try {
-            // Try as asset ID first
-            asset = await mux.video.assets.retrieve(video_asset_id);
-        } catch (error: any) {
-            // If it fails, try as upload ID
-            if (error.message?.includes('Upload ID')) {
-                const upload = await mux.video.uploads.retrieve(video_asset_id);
-
-                if (!upload.asset_id) {
-                    return new Response(JSON.stringify({
-                        success: false,
-                        error: 'Video is still processing, please try again later'
-                    }), { status: 202, headers: { 'Content-Type': 'application/json' } });
-                }
-
-                finalAssetId = upload.asset_id;
-                asset = await mux.video.assets.retrieve(finalAssetId);
-            } else {
-                throw error;
-            }
+        // The form sends the Mux *upload* ID; the asset exists once Mux has received the file.
+        const upload = await mux.video.uploads.retrieve(video_asset_id);
+        if (!upload.asset_id) {
+            return new Response(JSON.stringify({
+                success: false,
+                error: 'Video is still processing, please try again in a moment'
+            }), { status: 409, headers: { 'Content-Type': 'application/json' } });
         }
+        const asset = await mux.video.assets.retrieve(upload.asset_id);
 
         // Get the public playback URL if available
         const playbackId = asset.playback_ids?.[0]?.id;
-        const duration = asset.duration?.toFixed();
 
         if (!playbackId) {
             return new Response(JSON.stringify({
@@ -66,7 +49,7 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
                 error: 'No playback ID available for this video'
             }), { status: 500, headers: { 'Content-Type': 'application/json' } });
         }
-        const lesson = await addLesson({
+        await addLesson({
             ...lessonData,
             videoID: playbackId
         })

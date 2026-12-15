@@ -3,7 +3,7 @@ import DefaultLayout from "@/layouts/DefaultLayout.astro";
 import { Input } from "@/components/starwind/input";
 import { Button } from "@/components/starwind/button";
 import { getLessons } from "@/lib/appwrite";
-import { showCourseDetails, courseExists, instructorCheck } from "@/lib/helper";
+import { showCourseDetails, courseExists, instructorCheck, getUserEmail } from "@/lib/helper";
 
 // 🔒 Verify user
 const user = await Astro.locals.currentUser();
@@ -11,7 +11,7 @@ if (!user) throw Astro.redirect("/login");
 
 // Get route params
 const lesson = Astro.params.id;
-const email = user.emailAddresses[0].emailAddress;
+const email = getUserEmail(user);
 const isInstructor = await instructorCheck(email);
 
 // Check course exists

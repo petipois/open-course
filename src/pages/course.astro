@@ -2,42 +2,40 @@
 import DefaultLayout from "@/layouts/DefaultLayout.astro";
 import LessonList from "@/components/LessonList.astro";
 import LessonPlayer from "@/components/LessonPlayer.astro";
-import { getLessons, getLessonProgress, addStudent } from "@/lib/appwrite";
+import { getLessons, getProgress } from "@/lib/appwrite";
 import {
   showCourseDetails,
-  studentIsInDB,
+  ensureStudent,
   hasStudentPaid,
   instructorCheck,
+  getUserEmail,
 } from "@/lib/helper";
 
 const user = await Astro.locals.currentUser();
-if (!user) throw Astro.redirect("/login");
-const email = user.emailAddresses[0].emailAddress;
-const course = await showCourseDetails();
-const lessons = (await getLessons(course?.$id!)) || [];
-
-//is the user already in the db?
-const data = await studentIsInDB(user.id);
-if (!data) {
-  const student = await addStudent({
-    userID: user?.id,
-    name: user?.username,
-    email: email,
-    courses: [course?.$id],
-  });
-  console.log("New student added to DB:", student);
-}
+if (!user) return Astro.redirect("/login");
+const email = getUserEmail(user);
 const isInstructor = await instructorCheck(email);
-const student = await hasStudentPaid(user.id);
-if (!student && !isInstructor ) {
+
+const course = await showCourseDetails();
+if (!course) {
+  // Nothing to show or sell yet: send the instructor to set it up, everyone else home.
+  return Astro.redirect(isInstructor ? "/instructor" : "/");
+}
+
+// Register first-time visitors as students (not the instructor).
+if (!isInstructor) await ensureStudent(user, course.$id);
+
+if (!isInstructor && !(await hasStudentPaid(user.id))) {
   return Astro.redirect("/checkout");
 }
 
-// Track progress for each lesson
-let lessonProgress: { [key: string]: boolean } = {};
+const lessons = await getLessons(course.$id);
+
+// Completed lessons, fetched in one query
+const completedIDs = new Set(await getProgress(user.id));
+const lessonProgress: { [key: string]: boolean } = {};
 for (const lesson of lessons) {
-  const progress = await getLessonProgress(user.id, lesson.$id);
-  lessonProgress[lesson.$id] = Boolean(progress && progress.length > 0);
+  lessonProgress[lesson.$id] = completedIDs.has(lesson.$id);
 }
 ---
 
@@ -45,7 +43,7 @@ for (const lesson of lessons) {
   <div class="flex min-h-screen bg-gray-50">
     <LessonList lessons={lessons} lessonProgress={lessonProgress} />
     <main class="flex-1 px-10 py-8">
-      <LessonPlayer lessons={lessons} user={user} courseID={course?.$id} />
+      <LessonPlayer lessons={lessons} user={user} courseID={course.$id} />
     </main>
   </div>
 </DefaultLayout>

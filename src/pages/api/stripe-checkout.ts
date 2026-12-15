@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import Stripe from "stripe";
-import { studentExists, getCourse } from '@/lib/appwrite';
+import { getCourse, studentHasPaid } from '@/lib/appwrite';
+import { ensureStudent } from '@/lib/helper';
 import { requireUser } from "@/lib/auth";
 
 const stripe = new Stripe(import.meta.env.STRIPE_SECRET_KEY!, {
@@ -27,19 +28,6 @@ export const POST: APIRoute = async ({ url, locals }) => {
 
 
 
-    // Check if student exists
-    const exists = await studentExists(userID);
-    if (!exists) {
-      console.error(`Student not found: ${userID}`);
-      return new Response(
-        JSON.stringify({ error: "Student not found" }),
-        {
-          status: 404,
-          headers: { "Content-Type": "application/json" }
-        }
-      );
-    }
-
     // Get course details
     const course = await getCourse();
     if (!course) {
@@ -52,6 +40,14 @@ export const POST: APIRoute = async ({ url, locals }) => {
         }
       );
     }
+
+    // Already paid? Don't charge twice.
+    if (await studentHasPaid(userID)) {
+      return Response.redirect(new URL("/course", url.origin).toString(), 303);
+    }
+
+    // The webhook updates the student row after payment, so make sure it exists.
+    await ensureStudent(auth.user, course.$id);
 
     // Validate course pricing (Stripe minimum is 50 cents)
     if (!course.cost || course.cost < 50) {

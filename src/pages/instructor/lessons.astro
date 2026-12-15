@@ -4,35 +4,20 @@ import { Input } from "@/components/starwind/input";
 import { Button } from "@/components/starwind/button";
 import { MuxUploader } from "@mux/mux-uploader-astro";
 import { getLessons } from "@/lib/appwrite";
-import { showCourseDetails, courseExists, instructorCheck } from "@/lib/helper";
+import { showCourseDetails, courseExists, instructorCheck, getUserEmail } from "@/lib/helper";
 import { Icon } from "astro-icon/components";
-import Mux from "@mux/mux-node";
 import Badge from "@/components/starwind/badge";
 
 // 🔒 Verify user
 const user = await Astro.locals.currentUser();
 if (!user) throw Astro.redirect("/login");
 
-const email = user.emailAddresses[0].emailAddress;
+const email = getUserEmail(user);
 const isInstructor = await instructorCheck(email);
 const course = await courseExists();
 
 if (!isInstructor) throw Astro.redirect("/course");
 if (isInstructor && !course) throw Astro.redirect("/instructor");
-
-// 🎬 Initialize Mux upload
-const mux = new Mux({
-  tokenId: import.meta.env.MUX_TOKEN_ID,
-  tokenSecret: import.meta.env.MUX_TOKEN_SECRET,
-});
-
-const upload = await mux.video.uploads.create({
-  new_asset_settings: {
-    playback_policy: ["public"],
-    video_quality: "basic",
-  },
-  cors_origin: "*",
-});
 
 // 📘 Course and lessons
 const theCourse = await showCourseDetails();
@@ -107,7 +92,7 @@ const addIcon = "mdi:add";
           type="hidden"
           id="video_asset_id"
           name="video_asset_id"
-          value={upload.id}
+          value=""
         />
 
         <div class="space-y-4">
@@ -153,7 +138,6 @@ const addIcon = "mdi:add";
             >
             <MuxUploader
               id="mux-uploader"
-              endpoint={upload.url}
               pausable
               maxFileSize={50_000}
               class="rounded-lg border border-gray-300 p-2 w-full"
@@ -194,6 +178,20 @@ const addIcon = "mdi:add";
     cancelButton?.addEventListener("click", () => {
       lessonForm.classList.add("hidden");
       toggleButton.classList.remove("hidden");
+    });
+
+    // Ask the server for a fresh Mux upload URL only when a file is chosen,
+    // and remember its upload ID so /api/add-lesson can find the asset.
+    const videoIdInput = document.getElementById("video_asset_id");
+    // Wait for the element to be upgraded, or the property would bypass its setter.
+    customElements.whenDefined("mux-uploader").then(() => {
+      muxUploader.endpoint = async () => {
+        const res = await fetch("/api/mux-upload", { method: "POST" });
+        if (!res.ok) throw new Error("Could not start upload");
+        const { id, url } = await res.json();
+        videoIdInput.value = id;
+        return url;
+      };
     });
 
     // Disable "Save Lesson" until upload completes

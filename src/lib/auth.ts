@@ -1,7 +1,7 @@
 // Auth guards for API routes. Pages do their own checks; every route under
 // /api (except the Stripe webhook, which verifies its signature) must call one.
 import type { APIContext } from "astro";
-import { instructorCheck } from "@/lib/helper";
+import { instructorCheck, getUserEmail } from "@/lib/helper";
 
 function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -24,9 +24,8 @@ export async function requireUser(locals: APIContext["locals"]): Promise<AuthRes
   const user = await locals.currentUser();
   if (!user) return { ok: false, response: json(401, { error: "Not signed in" }) };
 
-  const email =
-    user.primaryEmailAddress?.emailAddress ?? user.emailAddresses[0]?.emailAddress ?? "";
-  const isInstructor = email !== "" && (await instructorCheck(email));
+  const email = getUserEmail(user);
+  const isInstructor = await instructorCheck(email);
   return { ok: true, user, email, isInstructor };
 }
 

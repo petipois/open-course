@@ -13,7 +13,8 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
 
   try {
     const form = await request.formData();
-    const costValue = parseInt(form.get("course_price") as string || "0", 10);
+    // The form takes the price in normal units (9.99); Stripe and the DB store cents (999).
+    const costValue = Math.round(parseFloat(form.get("course_price") as string || "0") * 100);
     const title = form.get("course_title")?.toString();
     const description = form.get("course_description")?.toString();
     const creator = auth.user.id; // never trust a creator ID sent by the browser
@@ -22,6 +23,12 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
     if (!title || !description) {
       return new Response(
         JSON.stringify({ error: "Missing required fields" }),
+        { status: 400 }
+      );
+    }
+    if (isNaN(costValue) || costValue < 50) {
+      return new Response(
+        JSON.stringify({ error: "Price must be at least 0.50 (Stripe's minimum)" }),
         { status: 400 }
       );
     }
@@ -35,8 +42,8 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
 
     //  Step 2: Create Stripe price
     const price = await stripe.prices.create({
-      unit_amount: isNaN(costValue) ? 0 : costValue,
-      currency: "eur",
+      unit_amount: costValue,
+      currency: (import.meta.env.COURSE_CURRENCY || "eur").toLowerCase(),
       product: product.id,
     });
 
@@ -47,7 +54,7 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
       creatorID: creator,
       lessons: [],
       students: [],
-      cost: isNaN(costValue) ? 0 : costValue,
+      cost: costValue, // in cents
       thumbnail: thumbnail,
       stripeProductId: product.id,
       stripePriceId: price.id,
