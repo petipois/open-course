@@ -1,6 +1,8 @@
 import type { APIRoute } from "astro";
 import { requireInstructor } from "@/lib/auth";
-import { deleteLesson } from "@/lib/appwrite";
+import { deleteLesson, getLessonbyID } from "@/lib/appwrite";
+import { parseVideoRef } from "@/lib/video";
+import { deleteVideo } from "@/lib/appwrite-videos";
 import { jsonError, isNotFound } from "@/lib/http";
 
 export const POST: APIRoute = async ({ request, url, locals }) => {
@@ -15,12 +17,19 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
             return jsonError(400, "missing_id", "No lesson selected");
         }
 
+        // Appwrite videos belong to this app's project, so remove them with the lesson.
+        // (Mux assets are left in the Mux dashboard, as before.)
+        const lesson = await getLessonbyID(lessonID);
+        const video = parseVideoRef(lesson?.videoID as string | undefined);
+
         try {
             await deleteLesson(lessonID);
         } catch (err) {
             // Already gone (e.g. deleted in another tab): the outcome is what was asked for.
             if (!isNotFound(err)) throw err;
         }
+
+        if (video?.provider === "appwrite") await deleteVideo(video.id);
 
         const redirectUrl = new URL(`/instructor/lessons/`, url.origin);
         return Response.redirect(redirectUrl.toString(), 303); // back to the lessons list
