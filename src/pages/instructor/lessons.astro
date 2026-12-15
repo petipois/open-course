@@ -148,6 +148,8 @@ const addIcon = "mdi:add";
           </div>
         </div>
 
+        <p id="lessonFormError" role="alert" class="hidden text-sm text-red-600"></p>
+
         <div class="flex justify-between pt-4">
           <Button id="cancelLessonForm" variant="ghost" type="button"
             >Cancel</Button
@@ -212,6 +214,84 @@ const addIcon = "mdi:add";
       uploadStatus.textContent = "Upload failed. Try again.";
       saveBtn.disabled = true;
       saveBtn.textContent = "Retry Upload";
+    });
+
+    // Save via fetch so errors show in the form instead of as raw JSON.
+    // Mux needs a few seconds after an upload to create the asset; while it
+    // does, /api/add-lesson answers 409 "processing" and we retry.
+    const formError = document.getElementById("lessonFormError");
+    const RETRY_DELAY_MS = 3000;
+    const MAX_ATTEMPTS = 20; // about a minute
+
+    function showFormError(message) {
+      formError.textContent = message;
+      formError.classList.remove("hidden");
+    }
+
+    function clearFormError() {
+      formError.textContent = "";
+      formError.classList.add("hidden");
+    }
+
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    let saving = false;
+    lessonForm?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (saving) return;
+      saving = true;
+      clearFormError();
+      saveBtn.disabled = true;
+      saveBtn.textContent = "Saving...";
+
+      const body = new FormData(lessonForm);
+      try {
+        for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+          let res;
+          try {
+            res = await fetch(lessonForm.action, { method: "POST", body });
+          } catch {
+            showFormError("Network error. Check your connection and try again.");
+            saveBtn.disabled = false;
+            saveBtn.textContent = "Save Lesson";
+            return;
+          }
+
+          // Success: the API redirects back to this page (fetch follows it).
+          if (res.ok) {
+            window.location.assign(res.redirected ? res.url : window.location.href);
+            return;
+          }
+
+          const data = await res.json().catch(() => ({}));
+          if (res.status === 409 && data.code === "processing") {
+            uploadStatus.textContent = "Mux is still processing the video, saving as soon as it's ready...";
+            saveBtn.textContent = "Waiting for video...";
+            await sleep(RETRY_DELAY_MS);
+            continue;
+          }
+
+          // Upload/video failures need a new upload; other errors can be retried as-is.
+          if (["upload_failed", "video_failed", "unknown_upload", "missing_video"].includes(data.code)) {
+            uploadStatus.textContent = "Please upload the video again.";
+            showFormError(data.error || "The video could not be used. Please upload it again.");
+            saveBtn.textContent = "Save Lesson";
+            return; // button stays disabled until a new upload succeeds
+          }
+
+          showFormError(data.error || `Could not save the lesson (error ${res.status}).`);
+          saveBtn.disabled = false;
+          saveBtn.textContent = "Save Lesson";
+          return;
+        }
+
+        showFormError("Mux is taking longer than usual to process this video. Wait a minute, then click Save Lesson again.");
+        uploadStatus.textContent = "✅ Upload complete!";
+        saveBtn.disabled = false;
+        saveBtn.textContent = "Save Lesson";
+      } finally {
+        saving = false;
+      }
     });
   </script>
 </DefaultLayout>

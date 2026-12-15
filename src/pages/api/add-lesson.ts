@@ -7,6 +7,15 @@ const mux = new Mux({
     tokenId: import.meta.env.MUX_TOKEN_ID,
     tokenSecret: import.meta.env.MUX_TOKEN_SECRET,
 });
+// Errors are JSON with a `code` the lessons page uses to decide what to do:
+// "processing" means Mux hasn't created the asset yet and the save can be retried.
+function jsonError(status: number, code: string, error: string) {
+    return new Response(JSON.stringify({ success: false, code, error }), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+    });
+}
+
 export const POST: APIRoute = async ({ request, url, locals }) => {
     const auth = await requireInstructor(locals);
     if (!auth.ok) return auth.response;
@@ -23,51 +32,55 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
 
         const video_asset_id = formData.get('video_asset_id') as string;
 
+        if (!lessonData.title || !lessonData.courseID) {
+            return jsonError(400, 'missing_fields', 'Lesson title and course are required');
+        }
         if (!video_asset_id) {
-            return new Response(JSON.stringify({
-                success: false,
-                error: 'Video asset ID is required'
-            }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+            return jsonError(400, 'missing_video', 'Upload a video before saving the lesson');
         }
 
         // The form sends the Mux *upload* ID; the asset exists once Mux has received the file.
-        const upload = await mux.video.uploads.retrieve(video_asset_id);
+        let upload;
+        try {
+            upload = await mux.video.uploads.retrieve(video_asset_id);
+        } catch (err: any) {
+            if (err?.status === 404) {
+                return jsonError(400, 'unknown_upload', 'Video upload not found; please upload the video again');
+            }
+            throw err;
+        }
+
+        if (upload.status === 'errored' || upload.status === 'cancelled' || upload.status === 'timed_out') {
+            return jsonError(422, 'upload_failed', `Video upload ${upload.status.replace('_', ' ')}; please upload the video again`);
+        }
         if (!upload.asset_id) {
-            return new Response(JSON.stringify({
-                success: false,
-                error: 'Video is still processing, please try again in a moment'
-            }), { status: 409, headers: { 'Content-Type': 'application/json' } });
+            return jsonError(409, 'processing', 'Video is still processing');
         }
+
         const asset = await mux.video.assets.retrieve(upload.asset_id);
-
-        // Get the public playback URL if available
-        const playbackId = asset.playback_ids?.[0]?.id;
-
-        if (!playbackId) {
-            return new Response(JSON.stringify({
-                success: false,
-                error: 'No playback ID available for this video'
-            }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+        if (asset.status === 'errored') {
+            const reason = asset.errors?.messages?.join('; ');
+            return jsonError(422, 'video_failed', `Mux could not process this video${reason ? `: ${reason}` : ''}; please upload a different file`);
         }
+
+        // A playback ID is assigned when the asset is created, before encoding finishes.
+        const playbackId = asset.playback_ids?.[0]?.id;
+        if (!playbackId) {
+            return jsonError(409, 'processing', 'Video is still processing');
+        }
+
         await addLesson({
             ...lessonData,
             videoID: playbackId
         })
-       
-            const redirectUrl = new URL(`/instructor/lessons/`, url.origin);
 
-            return Response.redirect(redirectUrl.toString(), 303); //reload the lessons page
+        const redirectUrl = new URL(`/instructor/lessons/`, url.origin);
+        return Response.redirect(redirectUrl.toString(), 303); //reload the lessons page
 
 
     } catch (error: any) {
         console.error('Error:', error);
 
-        return new Response(JSON.stringify({
-            success: false,
-            error: error.message || 'Failed to process request'
-        }), {
-            status: 500,
-            headers: { 'Content-Type': 'application/json' }
-        });
+        return jsonError(500, 'server_error', 'Could not save the lesson; please try again');
     }
 };
