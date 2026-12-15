@@ -1,20 +1,24 @@
 import type { APIRoute } from "astro";
 import Stripe from "stripe";
-import { studentExists, getCourse } from '@/lib/appwrite';
+import { getCourse, studentHasPaid } from '@/lib/appwrite';
+import { ensureStudent } from '@/lib/helper';
+import { requireUser } from "@/lib/auth";
 
 const stripe = new Stripe(import.meta.env.STRIPE_SECRET_KEY!, {
   apiVersion: "2025-09-30.clover",
 });
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ url, locals }) => {
   try {
-    const formData = await request.formData();
-    const customerEmail = formData.get("customerEmail") as string;
-    const userID = formData.get("userID") as string;
-    // Validate inputs
-    if (!customerEmail || !userID) {
+    const auth = await requireUser(locals);
+    if (!auth.ok) return auth.response;
+
+    // Take identity from Clerk, not the form, so nobody can pay "for" another account.
+    const customerEmail = auth.email;
+    const userID = auth.user.id;
+    if (!customerEmail) {
       return new Response(
-        JSON.stringify({ error: "Email and user ID are required" + userID + customerEmail }),
+        JSON.stringify({ error: "Your account has no email address" }),
         {
           status: 400,
           headers: { "Content-Type": "application/json" }
@@ -23,19 +27,6 @@ export const POST: APIRoute = async ({ request }) => {
     }
 
 
-
-    // Check if student exists
-    const exists = await studentExists(userID);
-    if (!exists) {
-      console.error(`Student not found: ${userID}`);
-      return new Response(
-        JSON.stringify({ error: "Student not found" }),
-        {
-          status: 404,
-          headers: { "Content-Type": "application/json" }
-        }
-      );
-    }
 
     // Get course details
     const course = await getCourse();
@@ -50,6 +41,14 @@ export const POST: APIRoute = async ({ request }) => {
       );
     }
 
+    // Already paid? Don't charge twice.
+    if (await studentHasPaid(userID)) {
+      return Response.redirect(new URL("/course", url.origin).toString(), 303);
+    }
+
+    // The webhook updates the student row after payment, so make sure it exists.
+    await ensureStudent(auth.user, course.$id);
+
     // Validate course pricing (Stripe minimum is 50 cents)
     if (!course.cost || course.cost < 50) {
       console.error("Invalid course cost:", course.cost);
@@ -63,13 +62,16 @@ export const POST: APIRoute = async ({ request }) => {
     }
 
 
+    // Fall back to the request origin so checkout still works when PUBLIC_BASE_URL is unset.
+    const baseUrl = (import.meta.env.PUBLIC_BASE_URL || url.origin).replace(/\/$/, "");
+
     // Create Stripe checkout session
     const session = await stripe.checkout.sessions.create({
       payment_method_types: ["card"],
       mode: "payment",
       line_items: [
         {
-          price: course.stripepriceID, // must be a valid Stripe price ID
+          price: course.stripePriceId, // must be a valid Stripe price ID
           quantity: 1,
         },
       ],
@@ -85,8 +87,8 @@ export const POST: APIRoute = async ({ request }) => {
           courseId: course.$id,
         },
       },
-      success_url: `${import.meta.env.PUBLIC_BASE_URL}/course`,
-      cancel_url: `${import.meta.env.PUBLIC_BASE_URL}/checkout?canceled=true`,
+      success_url: `${baseUrl}/course`,
+      cancel_url: `${baseUrl}/checkout?canceled=true`,
       // Session expires after 30 minutes
       expires_at: Math.floor(Date.now() / 1000) + (30 * 60),
     });

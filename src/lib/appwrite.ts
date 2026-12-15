@@ -1,12 +1,20 @@
 // src/lib/appwrite.ts
-import { Client, Databases, Storage, ID, TablesDB, Query } from "appwrite";
+// Server-only: uses the Node SDK with an API key, so tables and buckets can
+// stay locked down (no "Any" role permissions needed in the Appwrite console).
+import { Client, Databases, Storage, ID, TablesDB, Query, Permission, Role } from "node-appwrite";
 
-// Initialize Appwrite client for server-side usage
+const APPWRITE_ENDPOINT = import.meta.env.APPWRITE_ENDPOINT!; // e.g. "https://cloud.appwrite.io/v1"
+const APPWRITE_PROJECT_ID = import.meta.env.APPWRITE_PROJECT_ID!;
+
 const client = new Client()
-    .setEndpoint(import.meta.env.APPWRITE_ENDPOINT!) // e.g. "https://cloud.appwrite.io/v1"
-    .setProject(import.meta.env.APPWRITE_PROJECT_ID!) // Your project ID
+    .setEndpoint(APPWRITE_ENDPOINT)
+    .setProject(APPWRITE_PROJECT_ID)
+    .setKey(import.meta.env.APPWRITE_API_KEY!);
 
 const COURSE_DATABASE = import.meta.env.APPWRITE_DATABASE;
+
+// Appwrite returns 25 rows by default; raise it so long courses aren't cut off.
+const MAX_ROWS = 1000;
 const COURSE_BUCKET = import.meta.env.APPWRITE_BUCKET_ID;
 
 export const databases = new Databases(client);
@@ -51,16 +59,17 @@ export async function getCourse() {
 export async function uploadCourseImage(file: File) {
     try {
         // Upload the file to Appwrite storage
-        const uploaded = await storage.createFile(
-            COURSE_BUCKET,
-            ID.unique(),
-            file
-        );
+        // The thumbnail is shown publicly (landing page, Stripe product image),
+        // so only this file is readable by anyone; the bucket itself stays private.
+        const uploaded = await storage.createFile({
+            bucketId: COURSE_BUCKET,
+            fileId: ID.unique(),
+            file,
+            permissions: [Permission.read(Role.any())],
+        });
 
-        // Get a public URL to view the file
-        const view = storage.getFileView(COURSE_BUCKET, uploaded.$id);
-        
-        return view;
+        // The Node SDK's getFileView downloads the bytes, so build the view URL directly.
+        return `${APPWRITE_ENDPOINT}/storage/buckets/${COURSE_BUCKET}/files/${uploaded.$id}/view?project=${APPWRITE_PROJECT_ID}`;
     } catch (err) {
         console.error("Error uploading course image:", err);
         throw err;
@@ -69,16 +78,21 @@ export async function uploadCourseImage(file: File) {
 
 // ============= LESSON FUNCTIONS =============
 
-export async function getLessons(courseID: string) {
+export async function getLessons(courseID: string | undefined) {
+    if (!courseID) return [];
     try {
         const result = await tables.listRows({
             databaseId: COURSE_DATABASE,
             tableId: "lessons",
-            queries: [Query.equal("courseID", courseID)]
+            queries: [
+                Query.equal("courseID", courseID),
+                Query.orderAsc("order"),
+                Query.limit(MAX_ROWS),
+            ]
         });
 
         if (result.total > 0) {
-            return result.rows; // return all the lessons related to the course
+            return result.rows; // all lessons of the course, in lesson order
         }
 
         return []; // return empty array instead of null for consistency
@@ -208,11 +222,12 @@ export async function getProgress(userId: string) {
             tableId: "progress",
             queries: [
                 Query.equal("userID", userId),
+                Query.limit(MAX_ROWS),
             ],
         });
 
-        // Return array of lesson IDs
-        return result.rows.map(row => row.lessonID);
+        // Return array of completed lesson IDs
+        return result.rows.map(row => row.lessonID as string);
     } catch (error) {
         console.error("Error fetching progress:", error);
         return [];

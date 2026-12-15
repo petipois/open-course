@@ -33,15 +33,6 @@ if (studentPaid) {
                     action="/api/stripe-checkout"
                     class="flex flex-col gap-4"
                 >
-                    <input
-                        type="hidden"
-                        name="customerEmail"
-                        value={user?.emailAddresses[0].emailAddress}
-                        required
-                        class="mt-1 px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400"
-                    />
-
-                    <input type="hidden" name="userID" value={user.id} />
 
                     <Button
                         type="submit"

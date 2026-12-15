@@ -11,7 +11,14 @@ export default defineConfig({
   vite: {
     plugins: [tailwindcss()],
   },
+  // Server-rendered: the API routes, Clerk auth and payment checks run on every request.
   output: "server",
+  // Dev/preview server; matches PUBLIC_URL=http://localhost:3000 in the README.
+  // host: true listens on all interfaces (needed in containers / on a LAN).
+  server: {
+    port: 3000,
+    host: true,
+  },
   integrations: [icon(), clerk()],
   adapter: node({
     mode: "standalone",

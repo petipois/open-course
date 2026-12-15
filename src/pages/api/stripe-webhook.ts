@@ -50,17 +50,9 @@ export const POST: APIRoute = async ({ request }) => {
     case "payment_intent.payment_failed": {
       const paymentIntent = event.data.object as Stripe.PaymentIntent;
       const userID = paymentIntent.metadata?.userID;
-      if (userID) {
-        try {
-          await updateStudent(userID, {
-            paymentStatus: "failed",
-            lastPaymentAttempt: new Date().toISOString(),
-          });
-          console.log(`⚠️ Payment failed for user: ${userID}`);
-        } catch (err) {
-          console.error("Error updating failed payment status:", err);
-        }
-      }
+      // Nothing to store: access is granted only when checkout.session.completed sets
+      // transaction_id, and the students table has no payment-status column.
+      if (userID) console.log(`⚠️ Payment failed for user: ${userID}`);
       break;
     }
 

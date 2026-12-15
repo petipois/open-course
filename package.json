@@ -9,7 +9,6 @@
     "astro": "astro"
   },
   "dependencies": {
-    "@astrojs/netlify": "^6.5.13",
     "@astrojs/node": "^9.5.0",
     "@clerk/astro": "^2.14.0",
     "@mux/mux-node": "^12.8.0",
@@ -18,9 +17,9 @@
     "@tabler/icons": "^3.35.0",
     "@tailwindcss/forms": "^0.5.10",
     "@tailwindcss/vite": "^4.1.14",
-    "appwrite": "^21.2.1",
     "astro": "^5.14.6",
     "astro-icon": "^1.1.5",
+    "node-appwrite": "^33.0.0",
     "stripe": "^19.1.0",
     "tailwind-merge": "^3.3.1",
     "tailwind-variants": "^3.1.1",
