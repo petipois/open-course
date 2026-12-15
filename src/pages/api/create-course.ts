@@ -1,4 +1,5 @@
 import type { APIRoute } from "astro";
+import { requireInstructor } from "@/lib/auth";
 import Stripe from "stripe";
 import { createCourse } from "@/lib/appwrite";
 
@@ -6,13 +7,16 @@ const stripe = new Stripe(import.meta.env.STRIPE_SECRET_KEY!, {
   apiVersion: "2025-09-30.clover",
 });
 
-export const POST: APIRoute = async ({ request, url }) => {
+export const POST: APIRoute = async ({ request, url, locals }) => {
+    const auth = await requireInstructor(locals);
+    if (!auth.ok) return auth.response;
+
   try {
     const form = await request.formData();
     const costValue = parseInt(form.get("course_price") as string || "0", 10);
     const title = form.get("course_title")?.toString();
     const description = form.get("course_description")?.toString();
-    const creator = form.get("creator_id")?.toString();
+    const creator = auth.user.id; // never trust a creator ID sent by the browser
     const thumbnail = form.get("thumbnail_url") as string;
 
     if (!title || !description) {

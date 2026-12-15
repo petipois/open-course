@@ -1,7 +1,11 @@
 import type { APIRoute } from "astro";
+import { requireInstructor } from "@/lib/auth";
 import { updateLesson } from "@/lib/appwrite";
 
-export const POST: APIRoute = async ({ request, url }) => {
+export const POST: APIRoute = async ({ request, url, locals }) => {
+    const auth = await requireInstructor(locals);
+    if (!auth.ok) return auth.response;
+
     try {
         const formData = await request.formData();
          const orderValue = parseInt(formData.get("lesson_number") as string || "0", 10);

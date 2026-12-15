@@ -1,4 +1,5 @@
 import type { APIRoute } from "astro";
+import { requireInstructor } from "@/lib/auth";
 import { addLesson } from "@/lib/appwrite";
 import Mux from '@mux/mux-node';
 
@@ -6,7 +7,10 @@ const mux = new Mux({
     tokenId: import.meta.env.MUX_TOKEN_ID,
     tokenSecret: import.meta.env.MUX_TOKEN_SECRET,
 });
-export const POST: APIRoute = async ({ request, url }) => {
+export const POST: APIRoute = async ({ request, url, locals }) => {
+    const auth = await requireInstructor(locals);
+    if (!auth.ok) return auth.response;
+
     try {
         const formData = await request.formData();
         const orderValue = parseInt(formData.get("lesson_number") as string || "0", 10);

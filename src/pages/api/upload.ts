@@ -1,7 +1,11 @@
 import type { APIRoute } from "astro";
+import { requireInstructor } from "@/lib/auth";
 import { uploadCourseImage } from "@/lib/appwrite";
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, locals }) => {
+    const auth = await requireInstructor(locals);
+    if (!auth.ok) return auth.response;
+
   try {
     const formData = await request.formData();
     const file = formData.get("file") as File | null;
