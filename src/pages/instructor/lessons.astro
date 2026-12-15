@@ -7,6 +7,7 @@ import { getLessons } from "@/lib/appwrite";
 import { showCourseDetails, courseExists, instructorCheck, getUserEmail } from "@/lib/helper";
 import { Icon } from "astro-icon/components";
 import Badge from "@/components/starwind/badge";
+import { videoProvider } from "@/lib/video";
 
 // 🔒 Verify user
 const user = await Astro.locals.currentUser();
@@ -24,6 +25,9 @@ const theCourse = await showCourseDetails();
 const allLessons = await getLessons(theCourse?.$id!);
 const editIcon = "mdi:edit";
 const addIcon = "mdi:add";
+// VIDEO_PROVIDER: "mux" (default) or "appwrite" (Appwrite Videos)
+const provider = videoProvider();
+const providerName = provider === "appwrite" ? "Appwrite" : "Mux";
 ---
 
 <DefaultLayout>
@@ -84,6 +88,8 @@ const addIcon = "mdi:add";
         class="hidden space-y-6 border-t border-gray-200 pt-6"
         action="/api/add-lesson"
         method="POST"
+        data-provider={provider}
+        data-provider-name={providerName}
       >
         <h2 class="text-2xl font-semibold text-gray-800 mb-4">Add a Lesson</h2>
 
@@ -136,12 +142,24 @@ const addIcon = "mdi:add";
             <label class="block font-medium text-gray-700 mb-1"
               >Lesson Video</label
             >
-            <MuxUploader
-              id="mux-uploader"
-              pausable
-              maxFileSize={50_000}
-              class="rounded-lg border border-gray-300 p-2 w-full"
-            />
+            {provider === "appwrite" ? (
+              <div class="rounded-lg border border-gray-300 p-2 w-full">
+                <input
+                  id="videoFile"
+                  type="file"
+                  accept="video/*"
+                  class="block w-full text-sm text-gray-700"
+                />
+                <progress id="uploadProgress" max="100" value="0" class="hidden w-full mt-2"></progress>
+              </div>
+            ) : (
+              <MuxUploader
+                id="mux-uploader"
+                pausable
+                maxFileSize={50_000}
+                class="rounded-lg border border-gray-300 p-2 w-full"
+              />
+            )}
             <p id="uploadStatus" class="text-sm text-gray-500 mt-1">
               No file uploaded yet.
             </p>
@@ -162,7 +180,7 @@ const addIcon = "mdi:add";
     </div>
   </section>
 
-  <!-- Script: Toggle & Mux Upload -->
+  <!-- Script: Toggle & video upload (Mux or Appwrite) -->
   <script is:inline>
     const toggleButton = document.getElementById("toggleLessonForm");
     const lessonForm = document.getElementById("lessonForm");
@@ -170,6 +188,8 @@ const addIcon = "mdi:add";
     const saveBtn = document.getElementById("saveLessonBtn");
     const muxUploader = document.getElementById("mux-uploader");
     const uploadStatus = document.getElementById("uploadStatus");
+    const provider = lessonForm.dataset.provider;
+    const providerName = lessonForm.dataset.providerName;
 
     // Show/Hide form
     toggleButton?.addEventListener("click", () => {
@@ -186,19 +206,29 @@ const addIcon = "mdi:add";
     // and remember its upload ID so /api/add-lesson can find the asset.
     const videoIdInput = document.getElementById("video_asset_id");
     // Wait for the element to be upgraded, or the property would bypass its setter.
-    customElements.whenDefined("mux-uploader").then(() => {
+    if (muxUploader) customElements.whenDefined("mux-uploader").then(() => {
       muxUploader.endpoint = async () => {
+        videoIdInput.value = "";
         const res = await fetch("/api/mux-upload", { method: "POST" });
-        if (!res.ok) throw new Error("Could not start upload");
-        const { id, url } = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          // Shown by the "uploaderror" handler below.
+          uploadError = data.error || "Could not start the upload.";
+          throw new Error(uploadError);
+        }
+        const { id, url } = data;
         videoIdInput.value = id;
         return url;
       };
     });
 
+    // Set when the server refuses to start an upload, so the message says why.
+    let uploadError = "";
+
     // Disable "Save Lesson" until upload completes
     saveBtn.disabled = true;
     muxUploader?.addEventListener("uploadstart", () => {
+      uploadError = "";
       uploadStatus.textContent = "Uploading video...";
       saveBtn.disabled = true;
       saveBtn.textContent = "Uploading...";
@@ -210,18 +240,91 @@ const addIcon = "mdi:add";
       saveBtn.textContent = "Save Lesson";
     });
 
-    muxUploader?.addEventListener("error", () => {
-      uploadStatus.textContent = "Upload failed. Try again.";
+    // mux-uploader reports failures as "uploaderror" (it never fires "error").
+    muxUploader?.addEventListener("uploaderror", () => {
+      const reason = (uploadError || "Upload failed").replace(/[.!]?$/, ".");
+      uploadStatus.textContent = `${reason} Choose the video again to retry.`;
+      uploadError = "";
+      videoIdInput.value = ""; // never save a lesson against a failed upload
       saveBtn.disabled = true;
-      saveBtn.textContent = "Retry Upload";
+      saveBtn.textContent = "Save Lesson";
+    });
+
+    // Appwrite Videos: send the file to /api/video-upload in 5 MB chunks (Appwrite's chunk
+    // size), one after another, so no request is large. The first chunk returns the file ID.
+    const videoFile = document.getElementById("videoFile");
+    const uploadProgress = document.getElementById("uploadProgress");
+    const CHUNK_SIZE = 5 * 1024 * 1024;
+    let uploadRun = 0; // a newer file choice cancels the current upload
+
+    async function uploadToAppwrite(file) {
+      const run = ++uploadRun;
+      videoIdInput.value = "";
+      saveBtn.disabled = true;
+      saveBtn.textContent = "Uploading...";
+      uploadProgress.value = 0;
+      uploadProgress.classList.remove("hidden");
+      uploadStatus.textContent = "Uploading video...";
+
+      let fileId = "";
+      for (let start = 0; start < file.size; start += CHUNK_SIZE) {
+        const chunk = file.slice(start, Math.min(start + CHUNK_SIZE, file.size));
+        const headers = {
+          "Content-Type": "application/octet-stream",
+          "X-Upload-Start": String(start),
+          "X-Upload-Total": String(file.size),
+          "X-Upload-Name": encodeURIComponent(file.name),
+        };
+        if (fileId) headers["X-Upload-File"] = fileId;
+
+        let res;
+        let data = {};
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            res = await fetch("/api/video-upload", { method: "POST", headers, body: chunk });
+            data = await res.json().catch(() => ({}));
+            if (res.ok || res.status < 500) break;
+          } catch {
+            res = null;
+          }
+          if (run !== uploadRun) return;
+          await sleep(1000 * attempt);
+        }
+        if (run !== uploadRun) return;
+        if (!res || !res.ok) {
+          const reason = (data.error || (res ? `Upload failed (error ${res.status})` : "Network error")).replace(/[.!]?$/, ".");
+          uploadStatus.textContent = `${reason} Choose the video again to retry.`;
+          uploadProgress.classList.add("hidden");
+          saveBtn.textContent = "Save Lesson";
+          return;
+        }
+        fileId = data.fileId;
+        uploadProgress.value = Math.round(((start + chunk.size) / file.size) * 100);
+      }
+
+      videoIdInput.value = fileId;
+      uploadStatus.textContent = "✅ Upload complete!";
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Save Lesson";
+    }
+
+    videoFile?.addEventListener("change", () => {
+      const file = videoFile.files?.[0];
+      if (!file) return;
+      if (file.size === 0) {
+        uploadStatus.textContent = "This file is empty. Choose another video.";
+        return;
+      }
+      uploadToAppwrite(file);
     });
 
     // Save via fetch so errors show in the form instead of as raw JSON.
-    // Mux needs a few seconds after an upload to create the asset; while it
-    // does, /api/add-lesson answers 409 "processing" and we retry.
+    // The video needs time after an upload (Mux creates the asset in seconds; Appwrite
+    // encodes it, which can take minutes). Until then /api/add-lesson answers 409
+    // "processing" and we retry.
     const formError = document.getElementById("lessonFormError");
     const RETRY_DELAY_MS = 3000;
-    const MAX_ATTEMPTS = 20; // about a minute
+    const MAX_ATTEMPTS = provider === "appwrite" ? 100 : 20; // about 5 minutes / 1 minute
 
     function showFormError(message) {
       formError.textContent = message;
@@ -265,7 +368,8 @@ const addIcon = "mdi:add";
 
           const data = await res.json().catch(() => ({}));
           if (res.status === 409 && data.code === "processing") {
-            uploadStatus.textContent = "Mux is still processing the video, saving as soon as it's ready...";
+            const pct = typeof data.progress === "number" && data.progress > 0 ? ` (${data.progress}%)` : "";
+            uploadStatus.textContent = `${providerName} is still processing the video${pct}, saving as soon as it's ready...`;
             saveBtn.textContent = "Waiting for video...";
             await sleep(RETRY_DELAY_MS);
             continue;
@@ -285,7 +389,7 @@ const addIcon = "mdi:add";
           return;
         }
 
-        showFormError("Mux is taking longer than usual to process this video. Wait a minute, then click Save Lesson again.");
+        showFormError(`${providerName} is taking longer than usual to process this video. Wait a minute, then click Save Lesson again.`);
         uploadStatus.textContent = "✅ Upload complete!";
         saveBtn.disabled = false;
         saveBtn.textContent = "Save Lesson";

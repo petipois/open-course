@@ -1,9 +1,20 @@
 ---
 import Progress from "./starwind/progress";
+import { parseVideoRef, appwriteManifestUrl } from "@/lib/video";
 const { lessons, lessonProgress } = Astro.props;
 
 // Sort lessons by the 'order' field (ascending)
 const sortedLessons = lessons.slice().sort((a:any, b:any) => a.order - b.order);
+
+// The player needs the provider and, for Appwrite, the stream URL (built here because the
+// Appwrite endpoint and project ID are server-side settings).
+function videoData(videoID: string | undefined) {
+  const ref = parseVideoRef(videoID);
+  if (!ref) return {};
+  return ref.provider === "appwrite"
+    ? { "data-video-provider": "appwrite", "data-video-src": appwriteManifestUrl(ref.id) }
+    : { "data-video-provider": "mux", "data-video-id": ref.id };
+}
 ---
 
 <aside class="w-64 bg-white shadow-lg border-r border-gray-100 p-6">
@@ -17,7 +28,7 @@ const sortedLessons = lessons.slice().sort((a:any, b:any) => a.order - b.order);
         data-lesson-id={lesson.$id}
         data-title={lesson.title}
         data-description={lesson.description}
-        data-video-id={lesson.videoID}
+        {...videoData(lesson.videoID)}
         data-completed={lessonProgress[lesson.$id]}
       >
         <div class="flex justify-between items-center">

@@ -1,5 +1,4 @@
 ---
-import { MuxPlayer } from "@mux/mux-player-astro";
 import Button from "@/components/starwind/button";
 
 const { lessons, user, courseID } = Astro.props;
@@ -11,13 +10,8 @@ const { lessons, user, courseID } = Astro.props;
 
   <div class="bg-white shadow-sm rounded-xl p-5">
     <div id="lessonVideoContainer" class="rounded-xl border border-gray-200 overflow-hidden">
-      <!-- Initial MuxPlayer fallback will be replaced by JS -->
-      <MuxPlayer
-        id="lessonPlayer"
-        playbackId={lessons[0]?.videoID || ""}
-        streamType="on-demand"
-        class="w-full h-[400px]"
-      />
+      <!-- Filled in by the script below: a Mux player or, for Appwrite videos, an HLS <video>. -->
+      <div class="w-full h-[400px] bg-gray-100"></div>
     </div>
 
     <form id="markCompleteForm" action="/api/mark-complete" method="POST" class="mt-4 inline-block">
@@ -32,35 +26,97 @@ const { lessons, user, courseID } = Astro.props;
 </div>
 
 
-<script is:inline>
-  const lessonEls = Array.from(document.querySelectorAll("#lessonList li"));
-  const titleEl = document.getElementById("lessonTitle");
-  const descEl = document.getElementById("lessonDescription");
-  const container = document.getElementById("lessonVideoContainer");
-  const lessonIDInput = document.getElementById("lessonIDInput");
-  const markBtn = document.getElementById("markCompleteBtn");
-  const nextBtn = document.getElementById("nextLessonBtn");
+<script>
+  // Players load only when a lesson needs them: hls.js for Appwrite Videos, mux-player for Mux.
+  type Hls = import("hls.js").default;
+
+  const lessonEls = Array.from(document.querySelectorAll<HTMLLIElement>("#lessonList li"));
+  const titleEl = document.getElementById("lessonTitle")!;
+  const descEl = document.getElementById("lessonDescription")!;
+  const container = document.getElementById("lessonVideoContainer")!;
+  const lessonIDInput = document.getElementById("lessonIDInput") as HTMLInputElement;
+  const markBtn = document.getElementById("markCompleteBtn") as HTMLButtonElement;
+  const nextBtn = document.getElementById("nextLessonBtn")!;
 
   let currentIndex = 0;
+  let hls: Hls | null = null;
+  let loadToken = 0; // ignores players that finish loading after the student moved on
 
-  function loadLesson(index) {
+  function showMessage(text: string) {
+    container.innerHTML = "";
+    const p = document.createElement("p");
+    p.className = "text-gray-500 py-16 text-center";
+    p.textContent = text;
+    container.appendChild(p);
+  }
+
+  async function showMux(playbackId: string, token: number) {
+    await import("@mux/mux-player");
+    if (token !== loadToken) return;
+    const player = document.createElement("mux-player");
+    player.setAttribute("playback-id", playbackId);
+    player.setAttribute("stream-type", "on-demand");
+    player.className = "w-full h-[400px] rounded-lg";
+    container.replaceChildren(player);
+  }
+
+  async function showAppwrite(src: string, token: number) {
+    const video = document.createElement("video");
+    video.controls = true;
+    video.playsInline = true;
+    video.preload = "metadata";
+    video.className = "w-full h-[400px] rounded-lg bg-black";
+
+    // Safari plays HLS natively; everything else goes through hls.js.
+    const { default: HlsClass } = await import("hls.js");
+    if (token !== loadToken) return;
+    container.replaceChildren(video);
+
+    if (HlsClass.isSupported()) {
+      const instance = new HlsClass();
+      hls = instance;
+      instance.on(HlsClass.Events.ERROR, (_event, data) => {
+        if (!data.fatal) return;
+        instance.destroy();
+        if (hls === instance) hls = null;
+        // The manifest is a 404 until the first rendition has finished encoding.
+        const status = (data.response as { code?: number } | undefined)?.code;
+        showMessage(
+          status === 404
+            ? "This video is still being prepared. Try again in a few minutes."
+            : "The video could not be played. Reload the page to try again.",
+        );
+      });
+      instance.loadSource(src);
+      instance.attachMedia(video);
+    } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+      video.src = src;
+      video.addEventListener("error", () => showMessage("The video could not be played. Reload the page to try again."), { once: true });
+    } else {
+      showMessage("This browser cannot play this video.");
+    }
+  }
+
+  function loadLesson(index: number) {
     const el = lessonEls[index];
-    const { title, description, videoId, completed } = el.dataset;
+    if (!el) return;
+    const { title, description, videoProvider, videoId, videoSrc, completed } = el.dataset;
 
-    titleEl.textContent = title;
-    descEl.textContent = description;
-    lessonIDInput.value = el.dataset.lessonId;
+    titleEl.textContent = title ?? "";
+    descEl.textContent = description ?? "";
+    lessonIDInput.value = el.dataset.lessonId ?? "";
 
     // Replace video player
-    container.innerHTML = '';
-    if (videoId) {
-      const player = document.createElement('mux-player');
-      player.setAttribute('playback-id', videoId);
-      player.setAttribute('stream-type', 'on-demand');
-      player.className = "w-full h-[400px] rounded-lg";
-      container.appendChild(player);
+    const token = ++loadToken;
+    hls?.destroy();
+    hls = null;
+    container.innerHTML = "";
+    if (videoProvider === "appwrite" && videoSrc) {
+      showAppwrite(videoSrc, token).catch(() => showMessage("The video player could not load."));
+    } else if (videoProvider === "mux" && videoId) {
+      showMux(videoId, token).catch(() => showMessage("The video player could not load."));
     } else {
-      container.innerHTML = '<p class="text-gray-500 py-16 text-center">🎬 No video available.</p>';
+      showMessage("🎬 No video available.");
     }
 
     // Update mark complete button
@@ -90,8 +146,6 @@ const { lessons, user, courseID } = Astro.props;
       window.location.href = "/";
     }
   });
-
-
 
   // Load the first lesson initially
   loadLesson(0);

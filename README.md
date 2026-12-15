@@ -11,7 +11,7 @@
 ### Instructor
 - Login via **Clerk**; the account whose email matches `INSTRUCTOR_EMAIL` is the instructor
 - Create the course: title, description, thumbnail, price
-- Add lessons with a title, description, lesson number and a video uploaded straight to **Mux**
+- Add lessons with a title, description, lesson number and a video, hosted on **Mux** (default) or **Appwrite Videos** (see [Video hosting](#video-hosting-mux-or-appwrite-videos))
 - Edit or delete lessons; lessons are shown in lesson-number order
 - Preview the course as a student sees it at `/course` (no payment needed)
 
@@ -25,7 +25,7 @@
 
 ### Self-Hosted & Open-Source
 - Single-course deployment → simple & easy to demo
-- Minimal setup: Astro (server-rendered, Node), Appwrite DB, Clerk auth, Mux video, Stripe payments
+- Minimal setup: Astro (server-rendered, Node), Appwrite DB, Clerk auth, Mux or Appwrite Videos, Stripe payments
 
 ---
 
@@ -36,7 +36,7 @@
 | Frontend / server  | Astro (SSR, Node standalone) + Tailwind CSS |
 | Authentication     | Clerk                                       |
 | Database / Storage | Appwrite (server SDK, `node-appwrite`)      |
-| Video Hosting      | Mux                                         |
+| Video Hosting      | Mux (default) or Appwrite Videos            |
 | Payments           | Stripe                                      |
 
 ---
@@ -72,9 +72,16 @@ STRIPE_SECRET_KEY=<your_stripe_secret_key>
 STRIPE_WEBHOOK_SECRET=<your_webhook_signing_secret>
 COURSE_CURRENCY=eur            # optional, default "eur"; use a 2-decimal currency (eur, usd, gbp…)
 
-# Mux
+# Video hosting: "mux" (default) or "appwrite"
+VIDEO_PROVIDER=mux
+
+# Mux (when VIDEO_PROVIDER=mux)
 MUX_TOKEN_ID=<your_mux_token_id>
 MUX_TOKEN_SECRET=<your_mux_token_secret>
+
+# Appwrite Videos (when VIDEO_PROVIDER=appwrite)
+APPWRITE_VIDEO_BUCKET_ID=<your_video_bucket_id>
+APPWRITE_VIDEO_PROFILE_IDS=                 # optional, comma-separated; default: every encoding profile in the project
 
 # App
 INSTRUCTOR_EMAIL=<your_email@example.com>   # this Clerk account becomes the instructor (case-insensitive)
@@ -88,6 +95,34 @@ PUBLIC_BASE_URL=http://localhost:3000       # optional; used for Stripe return U
 3. Create a storage bucket for course thumbnails (`APPWRITE_BUCKET_ID`).
 4. Create an **API key** with `rows.read`, `rows.write`, `files.read` and `files.write` scopes (`APPWRITE_API_KEY`).
 5. **Do not** give the `Any` / `Users` roles create, update or delete permissions on the tables or the bucket. All access goes through the server with the API key. Uploaded thumbnails are given public read on the file itself, so they display without opening the bucket.
+
+To host videos on Appwrite as well, see [Video hosting](#video-hosting-mux-or-appwrite-videos).
+
+### Video hosting: Mux or Appwrite Videos
+
+`VIDEO_PROVIDER` picks where **new** lesson videos go. Each lesson remembers its own provider, so you can switch at any time and older lessons keep playing. (A lesson's `videoID` is the Mux playback ID, or `appwrite:<video ID>` for Appwrite.)
+
+| | Mux (`VIDEO_PROVIDER=mux`, default) | Appwrite Videos (`VIDEO_PROVIDER=appwrite`) |
+|---|---|---|
+| Accounts | Appwrite + Mux | Appwrite only |
+| Upload | Straight from the browser to Mux | Through this server to a private Appwrite bucket, in 5 MB chunks |
+| Lesson saved when | Mux has created the asset (seconds) | The first rendition has finished encoding (usually seconds to a few minutes; the form waits up to 5 minutes, then asks you to click Save again) |
+| Player | Mux Player | `<video>` with hls.js (native HLS on Safari) |
+| Deleting a lesson | Leaves the asset in Mux | Also deletes the Appwrite video and its source file |
+| Who can watch | Anyone with the playback ID | Anyone with the stream URL |
+
+In both cases the video's ID is only shown on the course page, which needs a paid account, but the stream itself is not locked to a user.
+
+**Setting up Appwrite Videos**
+
+Appwrite Videos is new. It needs an Appwrite version that has Videos: Appwrite Cloud, or a self-hosted release that includes it.
+
+1. Create a second storage bucket for lesson videos (`APPWRITE_VIDEO_BUCKET_ID`). Give it no role permissions, set its maximum file size to your largest lesson, and allow video extensions (`mp4`, `mov`, `webm`, `mkv`) or leave extensions open. Plan limits on Cloud can cap the file size.
+2. In the Console, open **Videos > Encoding profiles** and create at least one profile. The presets are fine; for lectures and screen recordings, 360p and 720p are plenty. New projects have no profiles. Every profile is used unless you list the ones you want in `APPWRITE_VIDEO_PROFILE_IDS`.
+3. Add these scopes to the API key: `videos.read`, `videos.write` and `project.videos.profiles.read`. You don't need the profiles scope if you set `APPWRITE_VIDEO_PROFILE_IDS`.
+4. Set `VIDEO_PROVIDER=appwrite` and restart.
+
+Limits to know about: Appwrite allows 10 new videos per project per hour, and 10 rendition creates per video per hour. When you hit the limit, the lessons page says to try again later. Videos are encoded as H.264 CMAF, and lessons have no poster image.
 
 ### 4. Stripe setup
 
@@ -132,7 +167,7 @@ The server listens on port 3000 on all interfaces (`server` in `astro.config.mjs
 | description | string       |                        |
 | courseID    | relationship |                        |
 | order       | integer      | lesson number          |
-| videoID     | string       | Mux playback ID        |
+| videoID     | string       | Mux playback ID, or `appwrite:<video ID>` |
 | creatorID   | string       |                        |
 
 **students**
@@ -176,9 +211,10 @@ All routes are `POST` and live in `src/pages/api/`. Every route except the Strip
 | `/api/create-course`   | Instructor     | Create the course plus its Stripe product and price                  |
 | `/api/upload`          | Instructor     | Upload the course thumbnail to Appwrite storage                      |
 | `/api/mux-upload`      | Instructor     | Get a one-time Mux direct-upload URL for a lesson video              |
-| `/api/add-lesson`      | Instructor     | Add a lesson once its Mux upload has finished                        |
+| `/api/video-upload`    | Instructor     | Store one 5 MB chunk of a lesson video in Appwrite (`VIDEO_PROVIDER=appwrite`) |
+| `/api/add-lesson`      | Instructor     | Add a lesson once its video is ready (Mux asset created / Appwrite rendition encoded) |
 | `/api/update-lesson`   | Instructor     | Update a lesson's title, description and number                      |
-| `/api/delete-lesson`   | Instructor     | Delete a lesson                                                      |
+| `/api/delete-lesson`   | Instructor     | Delete a lesson (and its Appwrite video, if it has one)              |
 | `/api/mark-complete`   | Paid student / instructor | Mark a lesson complete for the signed-in user            |
 | `/api/stripe-checkout` | Signed-in user | Create a Stripe Checkout session and redirect to it                  |
 | `/api/stripe-webhook`  | Stripe         | Verify the signature; on `checkout.session.completed` mark the student as paid |
@@ -227,6 +263,8 @@ src/
     appwrite.ts         # Appwrite server client + data helpers
     auth.ts             # requireUser / requireInstructor guards for API routes
     helper.ts           # instructor check, user email, ensureStudent
+    video.ts            # VIDEO_PROVIDER, lesson video IDs, Appwrite stream URLs
+    appwrite-videos.ts  # Appwrite Videos: chunked upload, encoding, delete
   pages/
     index.astro         # landing page (Hero, HowItWorks, Features)
     login.astro         # Clerk sign-in
@@ -235,14 +273,14 @@ src/
     profile.astro       # student progress
     instructor/
       index.astro       # create the course
-      lessons.astro     # list + add lessons (Mux upload)
+      lessons.astro     # list + add lessons (Mux or Appwrite upload)
       [id].astro        # edit / delete a lesson
     api/                # see "API Routes"
   components/
     Hero.astro, HowItWorks.astro, Features.astro, FeatureCard.astro, StepCard.astro
     Navbar.astro, Footer.astro
     LessonList.astro    # lesson sidebar
-    LessonPlayer.astro  # Mux player + mark complete
+    LessonPlayer.astro  # Mux player or hls.js (Appwrite) + mark complete
     starwind/           # Starwind UI components
   layouts/
     DefaultLayout.astro, MainLayout.astro
@@ -251,3 +289,7 @@ src/
 ## Customizing the Landing Page
 
 `src/pages/index.astro` is built from the `Hero`, `HowItWorks` and `Features` components. Edit those, or rewrite `index.astro` to fit your style.
+
+## License
+
+[MIT](LICENSE)

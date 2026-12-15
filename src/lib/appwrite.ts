@@ -6,7 +6,7 @@ import { Client, Databases, Storage, ID, TablesDB, Query, Permission, Role } fro
 const APPWRITE_ENDPOINT = import.meta.env.APPWRITE_ENDPOINT!; // e.g. "https://cloud.appwrite.io/v1"
 const APPWRITE_PROJECT_ID = import.meta.env.APPWRITE_PROJECT_ID!;
 
-const client = new Client()
+export const client = new Client()
     .setEndpoint(APPWRITE_ENDPOINT)
     .setProject(APPWRITE_PROJECT_ID)
     .setKey(import.meta.env.APPWRITE_API_KEY!);
