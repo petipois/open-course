@@ -290,6 +290,10 @@ src/
 
 `src/pages/index.astro` is built from the `Hero`, `HowItWorks` and `Features` components. Edit those, or rewrite `index.astro` to fit your style.
 
+## Working with AI coding agents
+
+[AGENTS.md](AGENTS.md) gives coding agents such as Claude Code, Cursor and Codex the commands, setup steps and security rules for this project. `CLAUDE.md` points Claude Code to it.
+
 ## License
 
 [MIT](LICENSE)
