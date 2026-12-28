@@ -1,8 +1,6 @@
 import type { APIRoute } from "astro";
-import Stripe from "stripe";
-import { updateStudent } from '@/lib/appwrite';
-
-const stripe = new Stripe(import.meta.env.STRIPE_SECRET_KEY!, { apiVersion: "2025-09-30.clover" });
+import type Stripe from "stripe";
+import { stripe, recordSessionPayment } from "@/lib/payments";
 
 export const POST: APIRoute = async ({ request }) => {
   // 1️⃣ Get the raw request body
@@ -28,21 +26,19 @@ export const POST: APIRoute = async ({ request }) => {
 
   // 3️⃣ Handle the different event types
   switch (event.type) {
-    case "checkout.session.completed": {
+    // async_payment_succeeded covers payment methods that confirm later; cards complete at once.
+    case "checkout.session.completed":
+    case "checkout.session.async_payment_succeeded": {
       const session = event.data.object as Stripe.Checkout.Session;
-      const userID = session.metadata?.userID;
-      const transactionId = session.payment_intent as string;
-
-      if (userID && transactionId) {
-        try {
-          await updateStudent(userID, {
-            transaction_id: transactionId,
-            paymentDate: new Date().toISOString(),
-          });
-          console.log(`✅ Student ${userID} updated with transaction ${transactionId}`);
-        } catch (err) {
-          console.error("Error updating student:", err);
+      try {
+        if (await recordSessionPayment(session)) {
+          console.log(`✅ Student ${session.metadata?.userID} marked as paid`);
         }
+      } catch (err) {
+        // Tell Stripe it failed, so it retries (for up to 3 days in live mode).
+        // Acknowledging a failed write would leave a paying student locked out.
+        console.error("Error recording payment:", err);
+        return new Response(JSON.stringify({ error: "Could not record payment" }), { status: 500 });
       }
       break;
     }
@@ -74,6 +70,6 @@ export const POST: APIRoute = async ({ request }) => {
       console.log(`Unhandled event type: ${event.type}`);
   }
 
-  // 4️⃣ Always return 200 to acknowledge receipt
+  // 4️⃣ Acknowledge the event once it has been handled
   return new Response(JSON.stringify({ received: true }), { status: 200 });
 };

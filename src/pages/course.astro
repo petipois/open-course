@@ -3,6 +3,7 @@ import DefaultLayout from "@/layouts/DefaultLayout.astro";
 import LessonList from "@/components/LessonList.astro";
 import LessonPlayer from "@/components/LessonPlayer.astro";
 import { getLessons, getProgress } from "@/lib/appwrite";
+import { confirmCheckoutSession } from "@/lib/payments";
 import {
   showCourseDetails,
   ensureStudent,
@@ -26,7 +27,13 @@ if (!course) {
 if (!isInstructor) await ensureStudent(user, course.$id);
 
 if (!isInstructor && !(await hasStudentPaid(user.id))) {
-  return Astro.redirect("/checkout");
+  // Back from Stripe Checkout before the webhook arrived (or it never did):
+  // ask Stripe about this session directly instead of sending a paying student away.
+  const sessionId = Astro.url.searchParams.get("session_id");
+  if (sessionId && (await confirmCheckoutSession(sessionId, user.id))) {
+    return Astro.redirect("/course"); // drop session_id from the address bar
+  }
+  return Astro.redirect(sessionId ? "/checkout?pending=true" : "/checkout");
 }
 
 const lessons = await getLessons(course.$id);

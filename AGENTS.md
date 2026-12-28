@@ -8,7 +8,7 @@ OpenCourse is a self-hosted Astro app for selling **one video course** with **on
 
 - The instructor is the Clerk account whose email matches `INSTRUCTOR_EMAIL`.
 - Everyone else who signs in is a student.
-- Students pay through Stripe Checkout. The Stripe webhook marks them as paid, and that unlocks every lesson.
+- Students pay through Stripe Checkout. Once Stripe confirms the payment, they're marked as paid, and that unlocks every lesson.
 
 | Layer | Technology |
 |---|---|
@@ -79,6 +79,7 @@ src/middleware.ts          Clerk; sends signed-out users on /instructor and /pro
 src/lib/appwrite.ts        Appwrite server client and all data helpers
 src/lib/auth.ts            requireUser / requireInstructor for API routes
 src/lib/helper.ts          instructor check, user email, ensureStudent
+src/lib/payments.ts        Stripe client; records payments and checks them with Stripe
 src/lib/http.ts            jsonError(status, code, message), isNotFound
 src/lib/video.ts           VIDEO_PROVIDER, lesson video references, Appwrite stream URLs
 src/lib/appwrite-videos.ts chunked upload, encoding and delete for Appwrite Videos
@@ -96,9 +97,10 @@ src/components/LessonPlayer.astro  Mux Player or hls.js, loaded on demand
 - **The Appwrite API key stays on the server.**
   - Never import `node-appwrite` or `src/lib/appwrite.ts` into client-side scripts.
   - Never give an env var holding a secret a `PUBLIC_` prefix.
-- **Course access depends on `students.transaction_id`, which only the Stripe webhook sets.**
+- **Course access depends on `students.transaction_id`, which is set only when Stripe confirms a payment.**
+  - It's written in two ways, both through `recordPayment` in `src/lib/payments.ts`: by the signed webhook, or by asking Stripe's API directly (the Checkout Session the student came back from, or an earlier paid session found before charging again). Both check `payment_status === "paid"` and that the session's `metadata.userID` is the signed-in user.
   - Don't add another way to mark a student as paid.
-  - The webhook must keep verifying the Stripe signature.
+  - The webhook must keep verifying the Stripe signature, and must return an error when saving fails, so Stripe retries. Never acknowledge an event it couldn't record.
 - **Don't open up Appwrite table or bucket permissions to fix an error.** Send the request through the server instead.
 - **Never commit `.env`**, or any file holding keys. `.gitignore` already covers `.env`.
 
