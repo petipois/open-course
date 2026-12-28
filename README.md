@@ -18,7 +18,7 @@
 ### Student
 - Login via **Clerk**
 - Pay for the course via **Stripe Checkout**
-- Access all lessons once payment is confirmed by the Stripe webhook
+- Access all lessons once Stripe confirms the payment (by webhook, or checked with Stripe when they come back)
 - Track progress:
   - Mark lessons complete ✅ (completed lessons are highlighted in the sidebar)
   - Progress bar and lesson checklist on `/profile`
@@ -132,6 +132,11 @@ Point a webhook at `<your-site>/api/stripe-webhook` and subscribe it to at least
 stripe listen --forward-to localhost:3000/api/stripe-webhook
 ```
 
+**If the webhook is late or never arrives**, students aren't locked out:
+- Stripe sends the student back to `/course?session_id=…`. If they aren't marked as paid yet, the server looks that session up with Stripe and unlocks the course if it's paid and belongs to them.
+- Before showing the checkout page or creating a new payment, the server asks Stripe for any earlier paid session for this student, so nobody is charged twice.
+- If saving a payment fails, the webhook returns an error, so Stripe retries it (for up to 3 days in live mode).
+
 ### 5. Run
 
 ```bash
@@ -217,7 +222,7 @@ All routes are `POST` and live in `src/pages/api/`. Every route except the Strip
 | `/api/delete-lesson`   | Instructor     | Delete a lesson (and its Appwrite video, if it has one)              |
 | `/api/mark-complete`   | Paid student / instructor | Mark a lesson complete for the signed-in user            |
 | `/api/stripe-checkout` | Signed-in user | Create a Stripe Checkout session and redirect to it                  |
-| `/api/stripe-webhook`  | Stripe         | Verify the signature; on `checkout.session.completed` mark the student as paid |
+| `/api/stripe-webhook`  | Stripe         | Verify the signature; on `checkout.session.completed` mark the student as paid (returns an error if saving fails, so Stripe retries) |
 
 ---
 
@@ -263,6 +268,7 @@ src/
     appwrite.ts         # Appwrite server client + data helpers
     auth.ts             # requireUser / requireInstructor guards for API routes
     helper.ts           # instructor check, user email, ensureStudent
+    payments.ts         # Stripe client; records payments and checks them with Stripe
     video.ts            # VIDEO_PROVIDER, lesson video IDs, Appwrite stream URLs
     appwrite-videos.ts  # Appwrite Videos: chunked upload, encoding, delete
   pages/

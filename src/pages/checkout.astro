@@ -1,7 +1,8 @@
 ---
 import DefaultLayout from "@/layouts/DefaultLayout.astro";
 import { studentHasPaid } from "@/lib/appwrite";
-import { showCourseDetails } from "@/lib/helper";
+import { showCourseDetails, getUserEmail } from "@/lib/helper";
+import { findExistingPayment } from "@/lib/payments";
 import Button from "@/components/starwind/button";
 // 📘 Course and lessons
 const theCourse = await showCourseDetails();
@@ -11,16 +12,27 @@ if (!user) {
     throw Astro.redirect("/login"); // redirect if not logged in
 }
 
-// Fetch student payment status
-const studentPaid = await studentHasPaid(user?.id);
+// Already paid? Stripe is asked too, in case the webhook never landed.
+const studentPaid =
+    (await studentHasPaid(user.id)) ||
+    (await findExistingPayment(user.id, getUserEmail(user)));
 if (studentPaid) {
     return Astro.redirect("/course");
 }
+
+// Back from Stripe, but the payment isn't confirmed yet (for example, it's still processing).
+const pending = Astro.url.searchParams.get("pending") === "true";
 ---
 
 <DefaultLayout>
     <div class="max-w-xl mx-auto mt-16 p-6 bg-white rounded-2xl shadow-lg">
         <h1 class="text-3xl font-bold mb-4 text-center">Course Checkout</h1>
+        {pending && (
+            <p class="mb-4 rounded-lg bg-amber-50 border border-amber-200 p-3 text-amber-900 text-sm" role="status">
+                We haven't been able to confirm your payment yet. Refresh this page in a minute.
+                If you've already paid, you won't be charged again.
+            </p>
+        )}
         <img
             src={theCourse?.thumbnail}
             alt=`Course Image for - ${theCourse?.title}`

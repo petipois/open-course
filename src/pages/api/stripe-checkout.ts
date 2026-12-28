@@ -1,12 +1,8 @@
 import type { APIRoute } from "astro";
-import Stripe from "stripe";
 import { getCourse, studentHasPaid } from '@/lib/appwrite';
 import { ensureStudent } from '@/lib/helper';
 import { requireUser } from "@/lib/auth";
-
-const stripe = new Stripe(import.meta.env.STRIPE_SECRET_KEY!, {
-  apiVersion: "2025-09-30.clover",
-});
+import { stripe, findExistingPayment } from "@/lib/payments";
 
 export const POST: APIRoute = async ({ url, locals }) => {
   try {
@@ -41,13 +37,13 @@ export const POST: APIRoute = async ({ url, locals }) => {
       );
     }
 
-    // Already paid? Don't charge twice.
-    if (await studentHasPaid(userID)) {
-      return Response.redirect(new URL("/course", url.origin).toString(), 303);
-    }
-
     // The webhook updates the student row after payment, so make sure it exists.
     await ensureStudent(auth.user, course.$id);
+
+    // Already paid? Don't charge twice. Stripe is asked too, in case the webhook never landed.
+    if (await studentHasPaid(userID) || await findExistingPayment(userID, customerEmail)) {
+      return Response.redirect(new URL("/course", url.origin).toString(), 303);
+    }
 
     // Validate course pricing (Stripe minimum is 50 cents)
     if (!course.cost || course.cost < 50) {
@@ -87,7 +83,8 @@ export const POST: APIRoute = async ({ url, locals }) => {
           courseId: course.$id,
         },
       },
-      success_url: `${baseUrl}/course`,
+      // Stripe fills in {CHECKOUT_SESSION_ID}; /course checks it with Stripe if the webhook is late.
+      success_url: `${baseUrl}/course?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${baseUrl}/checkout?canceled=true`,
       // Session expires after 30 minutes
       expires_at: Math.floor(Date.now() / 1000) + (30 * 60),
